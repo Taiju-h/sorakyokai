@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>真戦 作戦マップ | 空の境界線</title>
+<style>
+:root{color-scheme:dark;--bg:#0f1720;--panel:#182330;--line:#344354;--ink:#eef2f6;--muted:#9fb0c1;--gold:#d9b778;--red:#ef6461;--blue:#5ba7ff;--green:#59c785}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}button,input,textarea,select{font:inherit}
+header{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);background:#111b26;position:sticky;top:0;z-index:10}
+header h1{font-size:18px;margin:0}.toolbar{display:flex;gap:8px;flex-wrap:wrap}.toolbar button,.toolbar label,.toolbar a{border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:8px 10px;border-radius:8px;text-decoration:none;cursor:pointer}.toolbar .active{outline:2px solid var(--gold)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 320px;min-height:calc(100vh - 58px)}.board-wrap{overflow:auto;padding:16px}.board{position:relative;min-width:900px;min-height:640px;border:1px solid var(--line);border-radius:10px;background:#0b1118;overflow:hidden}
+#mapImg{display:block;max-width:none;user-select:none;pointer-events:none}.layer{position:absolute;inset:0}.layer svg{width:100%;height:100%;display:block}.note{position:absolute;min-width:140px;max-width:220px;padding:8px 10px;background:#fff3a0;color:#222;border-radius:8px;box-shadow:0 2px 10px #0006;cursor:move}.note textarea{width:100%;border:0;background:transparent;resize:vertical;min-height:56px;color:#222}
+.side{border-left:1px solid var(--line);padding:14px;background:#121c27}.side h2{font-size:15px;margin:4px 0 10px;color:var(--gold)}.field{margin:8px 0}.field label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}.field input,.field textarea,.field select{width:100%;background:#0e1620;color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:8px}
+.route{border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0;background:#15202c}.route strong{display:block}.route small{color:var(--muted)}.route .eta{color:var(--gold);font-weight:700}.route button{margin-top:6px}
+.actions{display:flex;gap:6px;flex-wrap:wrap}.actions button{border:1px solid var(--line);background:#1a2937;color:var(--ink);padding:7px 9px;border-radius:7px;cursor:pointer}
+.hint{color:var(--muted);font-size:12px}.danger{color:#ff8f8f}
+@media(max-width:900px){.layout{grid-template-columns:1fr}.side{border-left:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>真戦 作戦マップ</h1>
+  <div class="toolbar">
+    <a href="index.html">敵軍DB</a>
+    <label>マップ読込<input id="mapFile" type="file" accept="image/*" hidden></label>
+    <button data-tool="arrow" class="active">矢印</button>
+    <button data-tool="note">メモ</button>
+    <button id="undoBtn">1つ戻す</button>
+    <button id="clearBtn">全消去</button>
+    <button id="shareBtn">共有リンク</button>
+    <button id="exportBtn">JSON保存</button>
+    <label>JSON読込<input id="importFile" type="file" accept=".json,application/json" hidden></label>
+  </div>
+</header>
+<div class="layout">
+  <main class="board-wrap">
+    <div id="board" class="board">
+      <img id="mapImg" alt="真戦マップ">
+      <div id="overlay" class="layer"><svg id="svg" viewBox="0 0 1200 800" preserveAspectRatio="none"></svg></div>
+      <div id="notes" class="layer"></div>
+    </div>
+    <p class="hint">矢印: 始点→終点をドラッグ。メモ: 置きたい場所をクリック。背景画像はこの端末内で表示します。</p>
+  </main>
+  <aside class="side">
+    <h2>作戦ルート</h2>
+    <div class="field"><label>作戦開始</label><input id="startAt" type="datetime-local"></div>
+    <div class="field"><label>ルート名</label><input id="routeName" placeholder="例: 北門→関所"></div>
+    <div class="field"><label>所要時間（時間）</label><input id="routeHours" type="number" min="0" step="0.5" value="12"></div>
+    <div class="field"><label>担当</label><input id="routeOwner" placeholder="例: 1軍 / ミリオネア"></div>
+    <div class="actions"><button id="addRouteBtn">ルート追加</button></div>
+    <div id="routeList"></div>
+    <h2>共有について</h2>
+    <p class="hint">この初版は同じ作戦状態をリンクで共有できます。リアルタイム同時編集は次段で同期サーバーを追加します。</p>
+  </aside>
+</div>
+<script>
+const board=document.getElementById('board'),svg=document.getElementById('svg'),notesEl=document.getElementById('notes'),mapImg=document.getElementById('mapImg');
+let tool='arrow',state={arrows:[],notes:[],routes:[],startAt:''},drag=null;
+const $=s=>document.querySelector(s), esc=s=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+function uid(){return Math.random().toString(36).slice(2,9)}
+function save(){localStorage.setItem('shinsen-strategy-v1',JSON.stringify(state))}
+function restore(){try{const s=JSON.parse(localStorage.getItem('shinsen-strategy-v1'));if(s)state=s}catch{}}
+function getPoint(e){const r=board.getBoundingClientRect();return {x:(e.clientX-r.left+board.scrollLeft)/board.clientWidth*1200,y:(e.clientY-r.top+board.scrollTop)/board.clientHeight*800}}
+function render(){
+  svg.innerHTML='<defs><marker id="ah" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#ef6461"/></marker></defs>'+state.arrows.map(a=>'<line x1="'+a.x1+'" y1="'+a.y1+'" x2="'+a.x2+'" y2="'+a.y2+'" stroke="#ef6461" stroke-width="5" marker-end="url(#ah)" stroke-linecap="round"/>').join('');
+  notesEl.innerHTML=state.notes.map(n=>'<div class="note" data-id="'+n.id+'" style="left:'+(n.x/1200*100)+'%;top:'+(n.y/800*100)+'%"><textarea>'+esc(n.text)+'</textarea></div>').join('');
+  notesEl.querySelectorAll('.note').forEach(el=>{
+    const id=el.dataset.id,ta=el.querySelector('textarea');
+    ta.addEventListener('input',()=>{state.notes.find(n=>n.id===id).text=ta.value;save()});
+    el.addEventListener('pointerdown',e=>{if(e.target===ta)return;el.setPointerCapture(e.pointerId);drag={type:'note',id,startX:e.clientX,startY:e.clientY,orig:{...state.notes.find(n=>n.id===id)}}});
+    el.addEventListener('pointermove',e=>{if(!drag||drag.type!=='note'||drag.id!==id)return;const r=board.getBoundingClientRect(),n=state.notes.find(n=>n.id===id);n.x=Math.max(0,Math.min(1200,drag.orig.x+(e.clientX-drag.startX)/r.width*1200));n.y=Math.max(0,Math.min(800,drag.orig.y+(e.clientY-drag.startY)/r.height*800));el.style.left=(n.x/12)+'%';el.style.top=(n.y/8)+'%'});
+    el.addEventListener('pointerup',()=>{drag=null;save()});
+  });
+  renderRoutes();
+}
+function renderRoutes(){
+  const start=$('#startAt').value||state.startAt; state.startAt=start;
+  const base=start?new Date(start):null;
+  $('#routeList').innerHTML=state.routes.map((r,i)=>{
+    let eta='開始日時を設定してください';
+    if(base&&!isNaN(base)){const d=new Date(base.getTime()+state.routes.slice(0,i+1).reduce((s,x)=>s+Number(x.hours||0),0)*3600000);eta=d.toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' 到着';}
+    return '<div class="route"><strong>'+esc(r.name||'ルート')+'</strong><small>'+esc(r.owner||'担当未定')+' ・ '+Number(r.hours||0)+'時間</small><div class="eta">'+eta+'</div><button data-del="'+r.id+'">削除</button></div>';
+  }).join('');
+  $('#routeList').querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{state.routes=state.routes.filter(r=>r.id!==b.dataset.del);save();renderRoutes()});
+}
+document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>{tool=b.dataset.tool;document.querySelectorAll('[data-tool]').forEach(x=>x.classList.toggle('active',x===b))});
+board.addEventListener('pointerdown',e=>{if(e.target.closest('.note'))return;const p=getPoint(e);if(tool==='note'){state.notes.push({id:uid(),x:p.x,y:p.y,text:'作戦メモ'});save();render();return}drag={type:'arrow',start:p};});
+board.addEventListener('pointerup',e=>{if(!drag||drag.type!=='arrow')return;const p=getPoint(e);state.arrows.push({x1:drag.start.x,y1:drag.start.y,x2:p.x,y2:p.y});drag=null;save();render()});
+$('#mapFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const u=URL.createObjectURL(f);mapImg.onload=()=>{board.style.width=Math.max(900,mapImg.naturalWidth)+'px';board.style.height=Math.max(640,mapImg.naturalHeight)+'px'};mapImg.src=u};
+$('#startAt').onchange=()=>{state.startAt=$('#startAt').value;save();renderRoutes()};
+$('#addRouteBtn').onclick=()=>{state.routes.push({id:uid(),name:$('#routeName').value,hours:Number($('#routeHours').value||0),owner:$('#routeOwner').value});$('#routeName').value='';$('#routeOwner').value='';save();renderRoutes()};
+$('#undoBtn').onclick=()=>{if(state.arrows.length)state.arrows.pop();else if(state.notes.length)state.notes.pop();save();render()};
+$('#clearBtn').onclick=()=>{if(confirm('矢印・メモ・ルートを全て消しますか？')){state={arrows:[],notes:[],routes:[],startAt:$('#startAt').value};save();render()}};
+$('#exportBtn').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.download='shinsen-strategy.json';a.click()};
+$('#importFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;state=JSON.parse(await f.text());$('#startAt').value=state.startAt||'';save();render()};
+$('#shareBtn').onclick=async()=>{const raw=encodeURIComponent(JSON.stringify(state));const url=location.origin+location.pathname+'#s='+btoa(unescape(encodeURIComponent(raw)));try{await navigator.clipboard.writeText(url);alert('共有リンクをコピーしました')}catch{prompt('このリンクを共有してください',url)}};
+function loadHash(){if(!location.hash.startsWith('#s='))return;try{const raw=decodeURIComponent(escape(atob(location.hash.slice(3))));state=JSON.parse(decodeURIComponent(raw));save()}catch{}}
+restore();loadHash();$('#startAt').value=state.startAt||'';render();
+</script>
+</body>
+</html>

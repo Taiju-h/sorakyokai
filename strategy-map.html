@@ -15,7 +15,7 @@ header h1{font-size:18px;margin:0}.toolbar{display:flex;gap:8px;flex-wrap:wrap}.
 .side{border-left:1px solid var(--line);padding:14px;background:#121c27}.side h2{font-size:15px;margin:4px 0 10px;color:var(--gold)}.field{margin:8px 0}.field label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}.field input,.field textarea,.field select{width:100%;background:#0e1620;color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:8px}
 .route{border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0;background:#15202c}.route strong{display:block}.route small{color:var(--muted)}.route .eta{color:var(--gold);font-weight:700}.route button{margin-top:6px}
 .actions{display:flex;gap:6px;flex-wrap:wrap}.actions button{border:1px solid var(--line);background:#1a2937;color:var(--ink);padding:7px 9px;border-radius:7px;cursor:pointer}
-.hint{color:var(--muted);font-size:12px}.danger{color:#ff8f8f}
+.hint{color:var(--muted);font-size:12px}.danger{color:#ff8f8f}.presenter{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:9px 12px;margin-bottom:10px;border:1px solid var(--line);border-radius:9px;background:#111b26}.presenter strong{color:var(--gold)}.presenter button{border:1px solid var(--line);background:#1a2937;color:var(--ink);padding:7px 9px;border-radius:7px;cursor:pointer}.presenter button.live{background:#5d2a2a;border-color:#a75050}.presenter button.follow{background:#173c2b;border-color:#347052}
 @media(max-width:900px){.layout{grid-template-columns:1fr}.side{border-left:0;border-top:1px solid var(--line)}}
 </style>
 </head>
@@ -35,7 +35,7 @@ header h1{font-size:18px;margin:0}.toolbar{display:flex;gap:8px;flex-wrap:wrap}.
   </div>
 </header>
 <div class="layout">
-  <main class="board-wrap">
+  <main class="board-wrap" id="viewport"><div class="presenter"><strong id="presenterStatus">発表者なし</strong><button id="raiseBtn">✋ 挙手して発表</button><button id="followBtn" class="follow">発表者を追従: ON</button><label>拡大 <input id="zoomRange" type="range" min="50" max="200" step="10" value="100"></label></div>
     <div id="board" class="board">
       <img id="mapImg" alt="真戦マップ">
       <div id="overlay" class="layer"><svg id="svg" viewBox="0 0 1200 800" preserveAspectRatio="none"></svg></div>
@@ -44,7 +44,7 @@ header h1{font-size:18px;margin:0}.toolbar{display:flex;gap:8px;flex-wrap:wrap}.
     <p class="hint">矢印: 始点→終点をドラッグ。メモ: 置きたい場所をクリック。背景画像はこの端末内で表示します。</p>
   </main>
   <aside class="side">
-    <h2>作戦ルート</h2>
+    <h2>発表者モード</h2><p class="hint">発表者が地図をスクロール・拡大すると、追従ONの参加者は同じ場所を見ます。現在は同一ブラウザ内のタブ間同期まで対応しています。</p><h2>作戦ルート</h2>
     <div class="field"><label>作戦開始</label><input id="startAt" type="datetime-local"></div>
     <div class="field"><label>ルート名</label><input id="routeName" placeholder="例: 北門→関所"></div>
     <div class="field"><label>所要時間（時間）</label><input id="routeHours" type="number" min="0" step="0.5" value="12"></div>
@@ -56,8 +56,8 @@ header h1{font-size:18px;margin:0}.toolbar{display:flex;gap:8px;flex-wrap:wrap}.
   </aside>
 </div>
 <script>
-const board=document.getElementById('board'),svg=document.getElementById('svg'),notesEl=document.getElementById('notes'),mapImg=document.getElementById('mapImg');
-let tool='arrow',state={arrows:[],notes:[],routes:[],startAt:''},drag=null;
+const board=document.getElementById('board'),svg=document.getElementById('svg'),notesEl=document.getElementById('notes'),mapImg=document.getElementById('mapImg'),viewport=document.getElementById('viewport');
+let tool='arrow',state={arrows:[],notes:[],routes:[],startAt:''},drag=null,zoom=1,isPresenter=false,followPresenter=true; const sync=('BroadcastChannel' in window)?new BroadcastChannel('shinsen-strategy-room'):null;
 const $=s=>document.querySelector(s), esc=s=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 function uid(){return Math.random().toString(36).slice(2,9)}
 function save(){localStorage.setItem('shinsen-strategy-v1',JSON.stringify(state))}
@@ -85,6 +85,17 @@ function renderRoutes(){
   }).join('');
   $('#routeList').querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{state.routes=state.routes.filter(r=>r.id!==b.dataset.del);save();renderRoutes()});
 }
+
+function applyZoom(v){zoom=Math.max(.5,Math.min(2,Number(v)||1));board.style.zoom=zoom;$('#zoomRange').value=Math.round(zoom*100)}
+function broadcastView(){if(!isPresenter||!sync)return;sync.postMessage({type:'view',scrollLeft:viewport.scrollLeft,scrollTop:viewport.scrollTop,zoom})}
+function setPresenter(on){isPresenter=on;$('#raiseBtn').classList.toggle('live',on);$('#raiseBtn').textContent=on?'✋ 発表を終了':'✋ 挙手して発表';$('#presenterStatus').textContent=on?'あなたが発表中':'発表者なし';if(sync)sync.postMessage({type:on?'presenter-start':'presenter-stop'});if(on)broadcastView()}
+$('#raiseBtn').onclick=()=>setPresenter(!isPresenter);
+$('#followBtn').onclick=()=>{followPresenter=!followPresenter;$('#followBtn').textContent='発表者を追従: '+(followPresenter?'ON':'OFF');$('#followBtn').classList.toggle('follow',followPresenter)};
+$('#zoomRange').oninput=e=>{applyZoom(Number(e.target.value)/100);broadcastView()};
+viewport.addEventListener('scroll',()=>broadcastView(),{passive:true});
+if(sync)sync.onmessage=e=>{const m=e.data||{};if(m.type==='presenter-start'&&!isPresenter){$('#presenterStatus').textContent='発表者が共有中'}if(m.type==='presenter-stop'&&!isPresenter){$('#presenterStatus').textContent='発表者なし'}if(m.type==='view'&&followPresenter&&!isPresenter){applyZoom(m.zoom);viewport.scrollTo({left:m.scrollLeft,top:m.scrollTop,behavior:'smooth'})}};
+applyZoom(1);
+
 document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>{tool=b.dataset.tool;document.querySelectorAll('[data-tool]').forEach(x=>x.classList.toggle('active',x===b))});
 board.addEventListener('pointerdown',e=>{if(e.target.closest('.note'))return;const p=getPoint(e);if(tool==='note'){state.notes.push({id:uid(),x:p.x,y:p.y,text:'作戦メモ'});save();render();return}drag={type:'arrow',start:p};});
 board.addEventListener('pointerup',e=>{if(!drag||drag.type!=='arrow')return;const p=getPoint(e);state.arrows.push({x1:drag.start.x,y1:drag.start.y,x2:p.x,y2:p.y});drag=null;save();render()});

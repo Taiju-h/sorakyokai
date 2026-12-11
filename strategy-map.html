@@ -26,7 +26,10 @@ header h1{font-size:18px;margin:0}.toolbar{display:flex;gap:8px;flex-wrap:wrap}.
     <a href="index.html">敵軍DB</a>
     <label>マップ読込<input id="mapFile" type="file" accept="image/*" hidden></label>
     <button data-tool="arrow" class="active">矢印</button>
+    <button data-tool="pen">ペン</button>
     <button data-tool="note">メモ</button>
+    <button id="overviewBtn">小地図</button>
+    <button id="detailBtn">大地図</button>
     <button id="undoBtn">1つ戻す</button>
     <button id="clearBtn">全消去</button>
     <button id="shareBtn">共有リンク</button>
@@ -36,7 +39,7 @@ header h1{font-size:18px;margin:0}.toolbar{display:flex;gap:8px;flex-wrap:wrap}.
 </header>
 <div class="layout">
   <main class="board-wrap" id="viewport"><div class="presenter"><strong id="presenterStatus">発表者なし</strong><button id="raiseBtn">✋ 挙手して発表</button><button id="followBtn" class="follow">発表者を追従: ON</button><label>拡大 <input id="zoomRange" type="range" min="50" max="200" step="10" value="100"></label></div>
-    <div id="board" class="board">
+    <div class="presenter"><strong>地図:</strong><select id="mapSelect"></select><button id="addMapBtn">地図を追加</button><label id="addMapFileLabel" hidden>画像選択<input id="addMapFile" type="file" accept="image/*" hidden></label></div><div id="board" class="board">
       <img id="mapImg" alt="真戦マップ">
       <div id="overlay" class="layer"><svg id="svg" viewBox="0 0 1200 800" preserveAspectRatio="none"></svg></div>
       <div id="notes" class="layer"></div>
@@ -44,7 +47,7 @@ header h1{font-size:18px;margin:0}.toolbar{display:flex;gap:8px;flex-wrap:wrap}.
     <p class="hint">矢印: 始点→終点をドラッグ。メモ: 置きたい場所をクリック。背景画像はこの端末内で表示します。</p>
   </main>
   <aside class="side">
-    <h2>発表者モード</h2><p class="hint">発表者が地図をスクロール・拡大すると、追従ONの参加者は同じ場所を見ます。現在は同一ブラウザ内のタブ間同期まで対応しています。</p><h2>作戦ルート</h2>
+    <h2>地図ライブラリ</h2><p class="hint">小地図で全体を俯瞰し、大地図で詳細作戦。参加者は同じ地図上にペン・矢印・メモを追加できます。</p><h2>発表者モード</h2><p class="hint">発表者が地図をスクロール・拡大すると、追従ONの参加者は同じ場所を見ます。現在は同一ブラウザ内のタブ間同期まで対応しています。</p><h2>作戦ルート</h2>
     <div class="field"><label>作戦開始</label><input id="startAt" type="datetime-local"></div>
     <div class="field"><label>ルート名</label><input id="routeName" placeholder="例: 北門→関所"></div>
     <div class="field"><label>所要時間（時間）</label><input id="routeHours" type="number" min="0" step="0.5" value="12"></div>
@@ -57,14 +60,14 @@ header h1{font-size:18px;margin:0}.toolbar{display:flex;gap:8px;flex-wrap:wrap}.
 </div>
 <script>
 const board=document.getElementById('board'),svg=document.getElementById('svg'),notesEl=document.getElementById('notes'),mapImg=document.getElementById('mapImg'),viewport=document.getElementById('viewport');
-let tool='arrow',state={arrows:[],notes:[],routes:[],startAt:''},drag=null,zoom=1,isPresenter=false,followPresenter=true; const sync=('BroadcastChannel' in window)?new BroadcastChannel('shinsen-strategy-room'):null;
+let tool='arrow',state={arrows:[],strokes:[],notes:[],routes:[],startAt:'',maps:[{id:'kyushu',name:'九州全体',src:''},{id:'saga-kurume',name:'佐嘉城・久留米城',src:'https://assets.st-note.com/img/1766241191-N4ElV5Sk7Q2pt0M8LTvIbfm6.png'},{id:'tachibana-iwaya',name:'立花山城・岩屋城',src:'https://truth.bahamut.com.tw/s01/202603/forum/82869/509a7c87fe7dacdab6bd69c315ef7a97.JPG'}],activeMapId:'kyushu'},drag=null,zoom=1,isPresenter=false,followPresenter=true; const sync=('BroadcastChannel' in window)?new BroadcastChannel('shinsen-strategy-room'):null;
 const $=s=>document.querySelector(s), esc=s=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 function uid(){return Math.random().toString(36).slice(2,9)}
 function save(){localStorage.setItem('shinsen-strategy-v1',JSON.stringify(state))}
 function restore(){try{const s=JSON.parse(localStorage.getItem('shinsen-strategy-v1'));if(s)state=s}catch{}}
 function getPoint(e){const r=board.getBoundingClientRect();return {x:(e.clientX-r.left+board.scrollLeft)/board.clientWidth*1200,y:(e.clientY-r.top+board.scrollTop)/board.clientHeight*800}}
 function render(){
-  svg.innerHTML='<defs><marker id="ah" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#ef6461"/></marker></defs>'+state.arrows.map(a=>'<line x1="'+a.x1+'" y1="'+a.y1+'" x2="'+a.x2+'" y2="'+a.y2+'" stroke="#ef6461" stroke-width="5" marker-end="url(#ah)" stroke-linecap="round"/>').join('');
+  svg.innerHTML='<defs><marker id="ah" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#ef6461"/></marker></defs>'+state.arrows.map(a=>'<line x1="'+a.x1+'" y1="'+a.y1+'" x2="'+a.x2+'" y2="'+a.y2+'" stroke="#ef6461" stroke-width="5" marker-end="url(#ah)" stroke-linecap="round"/>').join('')+state.strokes.map(s=>'<polyline points="'+s.points.map(p=>p.x+','+p.y).join(' ')+'" fill="none" stroke="#5ba7ff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>').join('');
   notesEl.innerHTML=state.notes.map(n=>'<div class="note" data-id="'+n.id+'" style="left:'+(n.x/1200*100)+'%;top:'+(n.y/800*100)+'%"><textarea>'+esc(n.text)+'</textarea></div>').join('');
   notesEl.querySelectorAll('.note').forEach(el=>{
     const id=el.dataset.id,ta=el.querySelector('textarea');
@@ -87,28 +90,36 @@ function renderRoutes(){
 }
 
 function applyZoom(v){zoom=Math.max(.5,Math.min(2,Number(v)||1));board.style.zoom=zoom;$('#zoomRange').value=Math.round(zoom*100)}
-function broadcastView(){if(!isPresenter||!sync)return;sync.postMessage({type:'view',scrollLeft:viewport.scrollLeft,scrollTop:viewport.scrollTop,zoom})}
+function broadcastView(){if(!isPresenter||!sync)return;sync.postMessage({type:'view',scrollLeft:viewport.scrollLeft,scrollTop:viewport.scrollTop,zoom,mapId:state.activeMapId})}function syncState(){if(sync)sync.postMessage({type:'state',state})}
 function setPresenter(on){isPresenter=on;$('#raiseBtn').classList.toggle('live',on);$('#raiseBtn').textContent=on?'✋ 発表を終了':'✋ 挙手して発表';$('#presenterStatus').textContent=on?'あなたが発表中':'発表者なし';if(sync)sync.postMessage({type:on?'presenter-start':'presenter-stop'});if(on)broadcastView()}
 $('#raiseBtn').onclick=()=>setPresenter(!isPresenter);
 $('#followBtn').onclick=()=>{followPresenter=!followPresenter;$('#followBtn').textContent='発表者を追従: '+(followPresenter?'ON':'OFF');$('#followBtn').classList.toggle('follow',followPresenter)};
 $('#zoomRange').oninput=e=>{applyZoom(Number(e.target.value)/100);broadcastView()};
 viewport.addEventListener('scroll',()=>broadcastView(),{passive:true});
-if(sync)sync.onmessage=e=>{const m=e.data||{};if(m.type==='presenter-start'&&!isPresenter){$('#presenterStatus').textContent='発表者が共有中'}if(m.type==='presenter-stop'&&!isPresenter){$('#presenterStatus').textContent='発表者なし'}if(m.type==='view'&&followPresenter&&!isPresenter){applyZoom(m.zoom);viewport.scrollTo({left:m.scrollLeft,top:m.scrollTop,behavior:'smooth'})}};
+if(sync)sync.onmessage=e=>{const m=e.data||{};if(m.type==='presenter-start'&&!isPresenter){$('#presenterStatus').textContent='発表者が共有中'}if(m.type==='presenter-stop'&&!isPresenter){$('#presenterStatus').textContent='発表者なし'}if(m.type==='view'&&followPresenter&&!isPresenter){if(m.mapId&&m.mapId!==state.activeMapId)switchMap(m.mapId,false);applyZoom(m.zoom);viewport.scrollTo({left:m.scrollLeft,top:m.scrollTop,behavior:'smooth'})}if(m.type==='state'&&!isPresenter){const localMaps=state.maps;state=m.state||state;if(!state.maps)state.maps=localMaps;save();render();renderMaps()}if(m.type==='map'&&followPresenter&&!isPresenter){switchMap(m.id,false)}};
 applyZoom(1);
 
+function renderMaps(){if(!Array.isArray(state.maps)||!state.maps.length)state.maps=[{id:'kyushu',name:'九州全体',src:''}];const sel=$('#mapSelect');sel.innerHTML=state.maps.map(m=>'<option value="'+m.id+'">'+esc(m.name)+'</option>').join('');sel.value=state.activeMapId||state.maps[0].id;const m=state.maps.find(x=>x.id===sel.value)||state.maps[0];if(m.src){mapImg.onload=()=>{board.style.width=Math.max(900,mapImg.naturalWidth)+'px';board.style.height=Math.max(640,mapImg.naturalHeight)+'px'};mapImg.src=m.src}else{mapImg.removeAttribute('src')}}
+function switchMap(id,broadcast=true){state.activeMapId=id;renderMaps();save();if(broadcast&&sync)sync.postMessage({type:'map',id});if(isPresenter)broadcastView()}
+$('#mapSelect').onchange=e=>switchMap(e.target.value);
+$('#addMapBtn').onclick=()=>$('#addMapFile').click();
+$('#addMapFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const name=prompt('地図名',f.name.replace(/\.[^.]+$/,''))||f.name;const src=URL.createObjectURL(f),id=uid();state.maps.push({id,name,src});state.activeMapId=id;renderMaps();save();if(sync)sync.postMessage({type:'map-meta',map:{id,name}})};
+$('#overviewBtn').onclick=()=>{applyZoom(.6);if(isPresenter)broadcastView()};
+$('#detailBtn').onclick=()=>{applyZoom(1.4);if(isPresenter)broadcastView()};
+
 document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>{tool=b.dataset.tool;document.querySelectorAll('[data-tool]').forEach(x=>x.classList.toggle('active',x===b))});
-board.addEventListener('pointerdown',e=>{if(e.target.closest('.note'))return;const p=getPoint(e);if(tool==='note'){state.notes.push({id:uid(),x:p.x,y:p.y,text:'作戦メモ'});save();render();return}drag={type:'arrow',start:p};});
-board.addEventListener('pointerup',e=>{if(!drag||drag.type!=='arrow')return;const p=getPoint(e);state.arrows.push({x1:drag.start.x,y1:drag.start.y,x2:p.x,y2:p.y});drag=null;save();render()});
+board.addEventListener('pointerdown',e=>{if(e.target.closest('.note'))return;const p=getPoint(e);if(tool==='note'){state.notes.push({id:uid(),x:p.x,y:p.y,text:'作戦メモ'});save();render();syncState();return}if(tool==='pen'){drag={type:'pen',points:[p]};return}drag={type:'arrow',start:p};});
+board.addEventListener('pointermove',e=>{if(!drag||drag.type!=='pen')return;drag.points.push(getPoint(e));});board.addEventListener('pointerup',e=>{if(!drag)return;if(drag.type==='pen'){drag.points.push(getPoint(e));state.strokes.push({id:uid(),points:drag.points});drag=null;save();render();syncState();return}if(drag.type==='arrow'){const p=getPoint(e);state.arrows.push({x1:drag.start.x,y1:drag.start.y,x2:p.x,y2:p.y});drag=null;save();render();syncState();}});
 $('#mapFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const u=URL.createObjectURL(f);mapImg.onload=()=>{board.style.width=Math.max(900,mapImg.naturalWidth)+'px';board.style.height=Math.max(640,mapImg.naturalHeight)+'px'};mapImg.src=u};
 $('#startAt').onchange=()=>{state.startAt=$('#startAt').value;save();renderRoutes()};
-$('#addRouteBtn').onclick=()=>{state.routes.push({id:uid(),name:$('#routeName').value,hours:Number($('#routeHours').value||0),owner:$('#routeOwner').value});$('#routeName').value='';$('#routeOwner').value='';save();renderRoutes()};
+$('#addRouteBtn').onclick=()=>{state.routes.push({id:uid(),name:$('#routeName').value,hours:Number($('#routeHours').value||0),owner:$('#routeOwner').value});$('#routeName').value='';$('#routeOwner').value='';save();renderRoutes();syncState()};
 $('#undoBtn').onclick=()=>{if(state.arrows.length)state.arrows.pop();else if(state.notes.length)state.notes.pop();save();render()};
-$('#clearBtn').onclick=()=>{if(confirm('矢印・メモ・ルートを全て消しますか？')){state={arrows:[],notes:[],routes:[],startAt:$('#startAt').value};save();render()}};
+$('#clearBtn').onclick=()=>{if(confirm('矢印・メモ・ルートを全て消しますか？')){state={...state,arrows:[],strokes:[],notes:[],routes:[],startAt:$('#startAt').value};save();render();syncState()}};
 $('#exportBtn').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.download='shinsen-strategy.json';a.click()};
 $('#importFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;state=JSON.parse(await f.text());$('#startAt').value=state.startAt||'';save();render()};
 $('#shareBtn').onclick=async()=>{const raw=encodeURIComponent(JSON.stringify(state));const url=location.origin+location.pathname+'#s='+btoa(unescape(encodeURIComponent(raw)));try{await navigator.clipboard.writeText(url);alert('共有リンクをコピーしました')}catch{prompt('このリンクを共有してください',url)}};
 function loadHash(){if(!location.hash.startsWith('#s='))return;try{const raw=decodeURIComponent(escape(atob(location.hash.slice(3))));state=JSON.parse(decodeURIComponent(raw));save()}catch{}}
-restore();loadHash();$('#startAt').value=state.startAt||'';render();
+restore();loadHash();if(!Array.isArray(state.strokes))state.strokes=[];if(!Array.isArray(state.maps))state.maps=[{id:'kyushu',name:'九州全体',src:''},{id:'saga-kurume',name:'佐嘉城・久留米城',src:'https://assets.st-note.com/img/1766241191-N4ElV5Sk7Q2pt0M8LTvIbfm6.png'},{id:'tachibana-iwaya',name:'立花山城・岩屋城',src:'https://truth.bahamut.com.tw/s01/202603/forum/82869/509a7c87fe7dacdab6bd69c315ef7a97.JPG'}];if(!state.activeMapId)state.activeMapId=state.maps[0].id;$('#startAt').value=state.startAt||'';render();renderMaps();
 </script>
 </body>
 </html>
